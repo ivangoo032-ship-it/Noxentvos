@@ -5,13 +5,14 @@ on:
   push:
     branches:
       - main
+      - master
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Java 17
@@ -23,33 +24,51 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install Android SDK
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Find ZIP archive
+        id: zip
+        run: |
+          ZIP=$(find . -type f -iname "*.zip" -not -path "./.git/*" | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            echo "ZIP archive not found!"
+            find . -maxdepth 3 -type f
+            exit 1
+          fi
+
+          echo "Found ZIP: $ZIP"
+          echo "zip_path=$ZIP" >> "$GITHUB_OUTPUT"
 
       - name: Extract project
         run: |
           mkdir -p source
-          unzip -o NoxenTV_fixed.zip -d source
+          unzip -o "${{ steps.zip.outputs.zip_path }}" -d source
 
-      - name: Find project
-        id: locate
+      - name: Find Android project
+        id: project
         run: |
-          PROJECT=$(find source -name settings.gradle -o -name settings.gradle.kts | head -n 1)
+          PROJECT=$(find source -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) | head -n 1)
+
           if [ -z "$PROJECT" ]; then
-            echo "Gradle project not found"
+            echo "Android Gradle project not found!"
+            find source -maxdepth 5 -type f
             exit 1
           fi
+
           DIR=$(dirname "$PROJECT")
-          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
-          echo "Found: $DIR"
+          echo "Project found: $DIR"
+          echo "project_dir=$DIR" >> "$GITHUB_OUTPUT"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Build APK
-        working-directory: ${{ steps.locate.outputs.dir }}
+      - name: Build NOXEN TV APK
+        working-directory: ${{ steps.project.outputs.project_dir }}
         run: |
           if [ -f gradlew ]; then
             chmod +x gradlew
@@ -59,8 +78,10 @@ jobs:
           fi
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: NOXEN-TV-APK
-          path: ${{ steps.locate.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          path: ${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 7
